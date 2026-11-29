@@ -92,6 +92,15 @@ DOT = " \u00b7 "
 
 EMBED_MAX = 6000  # Discord rejects embeds whose text adds up to more than this
 
+# MetService's stock "Action:" text, which is the same on every alert of that kind.
+# It's left out of posts so "What to do" only appears when the advice is out of the
+# ordinary. Lowercase, without the "Action:" prefix or the final full stop.
+ROUTINE_INSTRUCTIONS = {
+    "monitor for updates",  # every watch
+    "clear your drains and gutters to prepare for heavy rain. avoid low-lying areas and drive cautiously",
+    "prepare your property by securing items that can be picked up by strong winds. drive cautiously",
+}
+
 # ------------------------------------------------------------------ http ---
 
 
@@ -309,7 +318,14 @@ def build_embed(a: Alert, dist: float) -> dict:
         ]
         if a.onset:
             fields.append({"name": "When", "value": discord_time(a.onset), "inline": False})
-        # GeoNet's instruction is the same long drop-cover-hold text every time, so it's left out
+        # GeoNet's instruction is the same long drop-cover-hold text every time, so it's left out.
+        # We post once per quake and never edit it, so say the figures may be out of date.
+        if p.get("Quality", "").lower() == "preliminary":
+            note = ("*Early automatic estimate. GeoNet usually revises the magnitude, depth and shaking "
+                    "in the first few minutes, so these may be out of date. Click the title for the latest.*")
+        else:
+            note = ("*GeoNet's figures at the time of posting. They may since have been revised; "
+                    "click the title for the latest.*")
         near = "you're inside the felt area" if dist == 0 else f"{max(dist, 1):.0f} km from felt area"
         if p.get("_nationwide"):
             label += DOT + "NATIONWIDE"
@@ -317,6 +333,7 @@ def build_embed(a: Alert, dist: float) -> dict:
                 epi = min(km_between(pt, a.circles[0][0]) for pt in load_locations())
                 near = f"large quake elsewhere in NZ · epicentre {epi:.0f} km from you"
     else:
+        note = ""
         fields = [
             {"name": "Severity", "value": a.severity or "-", "inline": True},
             {"name": "Urgency", "value": a.urgency or "-", "inline": True},
@@ -328,7 +345,7 @@ def build_embed(a: Alert, dist: float) -> dict:
             fields.append({"name": "Until", "value": discord_time(a.expires), "inline": True})
         if a.area_desc:
             fields.append({"name": "Area", "value": clip("; ".join(a.area_desc), 1024), "inline": False})
-        if a.instruction:
+        if a.instruction and not is_routine_instruction(a.instruction):
             fields.append({"name": "What to do", "value": clip(a.instruction, 1024), "inline": False})
         near = "inside alert area" if dist == 0 else f"{max(dist, 1):.0f} km from alert area"
 
@@ -347,10 +364,19 @@ def build_embed(a: Alert, dist: float) -> dict:
     # Fit the description into what's left of Discord's 6000-char embed limit
     used = len(embed["author"]["name"]) + len(embed["title"]) + len(embed["footer"]["text"])
     used += sum(len(f["name"]) + len(f["value"]) for f in fields)
-    room = min(4000, EMBED_MAX - used - 20)
-    if a.description and room > 1:
-        embed["description"] = clip(a.description, room)
+    room = min(4000, EMBED_MAX - used - 20) - (len(note) + 2 if note else 0)
+    desc = clip(a.description, room) if a.description and room > 1 else ""
+    if note:
+        desc = f"{desc}\n\n{note}" if desc else note
+    if desc:
+        embed["description"] = desc
     return embed
+
+
+def is_routine_instruction(text: str) -> bool:
+    """True for MetService's stock advice that's identical on every alert of a kind."""
+    norm = " ".join(text.lower().removeprefix("action:").split()).rstrip(".")
+    return norm in ROUTINE_INSTRUCTIONS
 
 
 def discord_time(iso: str) -> str:
