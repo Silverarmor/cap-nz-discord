@@ -27,7 +27,7 @@ Each post's top line says what kind of alert it is in words, with an emoji, so y
 | 🚨 / 🌊 `EMERGENCY ALERT · …` | dark red |
 | `CANCELLED · …` | grey |
 
-MetService posts leave out "What to do", because it's stock text for each kind of watch or warning. The exception is severe thunderstorm warnings, whose advice is specific to the event. Civil Defence alerts always include it. Quake posts end with GeoNet's quality value (`preliminary` or `best`) and a reminder that the figures may have been revised since.
+MetService posts only include "What to do" for red alerts (`ColourCode` Red: red warnings and severe thunderstorm warnings), whose advice is specific to the event. Yellow watches and orange warnings get stock text, so it's left out. Civil Defence alerts always include it. Quake posts end with GeoNet's quality value (`preliminary` or `best`) and a reminder that the figures may have been revised since.
 
 The colours are chosen to stay distinct with red-green colour blindness. They're in `COLOURS` at the top of `capbot.py` if you want to change them.
 

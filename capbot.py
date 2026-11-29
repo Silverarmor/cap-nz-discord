@@ -336,9 +336,12 @@ def build_embed(a: Alert, dist: float) -> dict:
             fields.append({"name": "Until", "value": discord_time(a.expires), "inline": True})
         if a.area_desc:
             fields.append({"name": "Area", "value": clip("; ".join(a.area_desc), 1024), "inline": False})
-        # MetService's advice is stock text for each kind of watch/warning; only
-        # thunderstorm warnings carry advice specific to the event.
-        stock = a.source == "MetService" and "thunder" not in f"{a.event} {a.headline}".lower()
+        # MetService's yellow/orange advice is stock text; red alerts (red warnings and
+        # severe thunderstorm warnings) carry advice specific to the event.
+        code = a.params.get("ColourCode", "").lower()
+        text = f"{a.event} {a.headline}".lower()
+        specific = code == "red" or (not code and "thunderstorm warning" in text)
+        stock = a.source == "MetService" and not specific
         if a.instruction and not stock:
             fields.append({"name": "What to do", "value": clip(a.instruction, 1024), "inline": False})
         near = "inside alert area" if dist == 0 else f"{max(dist, 1):.0f} km from alert area"
