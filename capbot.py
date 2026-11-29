@@ -306,10 +306,13 @@ def build_embed(a: Alert, dist: float) -> dict:
     p = a.params
 
     if kind == "quake":
+        shaking = (p.get("Intensity") or "").capitalize()
+        if mmi := p.get("MMI", "").removesuffix(".0"):  # GeoNet sends e.g. "4.0"
+            shaking = f"{shaking} (MMI {mmi})" if shaking else f"MMI {mmi}"
         fields = [
             {"name": "Magnitude", "value": p.get("Magnitude") or "-", "inline": True},
             {"name": "Depth", "value": f"{p['Depth']} km" if p.get("Depth") else "-", "inline": True},
-            {"name": "Shaking", "value": (p.get("Intensity") or "-").capitalize(), "inline": True},
+            {"name": "Shaking", "value": shaking or "-", "inline": True},
         ]
         if a.onset:
             fields.append({"name": "When", "value": discord_time(a.onset), "inline": False})
@@ -348,6 +351,8 @@ def build_embed(a: Alert, dist: float) -> dict:
         if a.instruction and not stock:
             fields.append({"name": "What to do", "value": clip(a.instruction, 1024), "inline": False})
         near = "inside alert area" if dist == 0 else f"{max(dist, 1):.0f} km from alert area"
+        if p.get("_nationwide") and dist == 0:
+            near = "elsewhere in NZ"  # no geometry and the area text doesn't mention Auckland
 
     embed = {
         "author": {"name": clip(prefix + label, 256)},
@@ -476,6 +481,8 @@ def poll_feeds(seen, locations, now, webhook, dry_run, seed_only) -> None:
                 continue
             nationwide = False
             if qkey:
+                if alert.params.get("Quality", "").lower() == "deleted":
+                    continue  # GeoNet withdrew this event (e.g. a false detection)
                 # GeoNet re-issues CAP as a quake's solution is revised. Post once per quake,
                 # plus once more if a revision first reaches a ping severity (GeoNet: MMI 7+),
                 # so an early "moderate" estimate can't swallow the ping.
@@ -491,18 +498,23 @@ def poll_feeds(seen, locations, now, webhook, dry_run, seed_only) -> None:
                 if mag < MIN_QUAKE_MAG and not nationwide:
                     continue
 
+            if source == "Civil Defence":
+                nationwide = True  # Civil Defence alerts are posted from anywhere in NZ
+
             dists = [d for pt in locations if (d := alert.distance_km(pt)) is not None]
-            if not dists:
-                # No geometry: fall back to matching area text
-                if not nationwide and not any("auckland" in d.lower() for d in alert.area_desc):
-                    continue
-                dist = 0.0
-            else:
+            if dists:
                 dist = min(dists)
-                if dist > BUFFER_KM and not nationwide:
+                local = dist <= BUFFER_KM
+            else:
+                # No geometry: fall back to matching area text
+                local = any("auckland" in d.lower() for d in alert.area_desc)
+                dist = 0.0
+            if not local:
+                if not nationwide:
                     continue
-            if nationwide and dist > BUFFER_KM:
-                alert.params["_nationwide"] = "1"  # big quake outside your area: label it as such
+                alert.params["_nationwide"] = "1"  # outside your area: label it as such
+            elif source == "Civil Defence":
+                serious = True  # Civil Defence alerts in your area always ping
 
             embed = build_embed(alert, dist)
             print(f"[{source}] MATCH: {embed['author']['name']} | {embed['title']} ({embed['footer']['text']})")

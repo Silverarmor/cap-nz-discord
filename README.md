@@ -14,6 +14,8 @@ It's one Python file with no dependencies (Python 3.9+).
 
 Each CAP alert carries polygons or circles. An alert is posted if any of your locations is inside an alert area or within `CAP_BUFFER_KM` of one. If an alert has no geometry, it is posted when its area text mentions "Auckland".
 
+Civil Defence alerts are the exception: they're posted from anywhere in NZ. Ones outside your area say how far away they are (or "elsewhere in NZ") in the footer.
+
 ## What the posts look like
 
 Each post's top line says what kind of alert it is in words, so you don't need the colour or icon to tell them apart. Each post also has an icon in the top-right corner:
@@ -29,7 +31,7 @@ Each post's top line says what kind of alert it is in words, so you don't need t
 
 Icons are from [OpenMoji](https://openmoji.org/) (CC BY-SA 4.0), loaded from jsDelivr. The earthquake and tsunami icons are OpenMoji extras, not standard emoji.
 
-MetService posts only include "What to do" for red alerts (`ColourCode` Red: red warnings and severe thunderstorm warnings), whose advice is specific to the event. Yellow watches and orange warnings get stock text, so it's left out. Civil Defence alerts always include it. Quake posts end with GeoNet's quality value (`preliminary` or `best`) and a reminder that the figures may have been revised since.
+MetService posts only include "What to do" for red alerts (`ColourCode` Red: red warnings and severe thunderstorm warnings), whose advice is specific to the event. Yellow watches and orange warnings get stock text, so it's left out. Civil Defence alerts always include it. Quake posts show the shaking as both GeoNet's word and its MMI value (e.g. `Light (MMI 4)`), and end with GeoNet's quality value (`preliminary` or `best`) and a reminder that the figures may have been revised since. Quakes GeoNet marks `deleted` (withdrawn events) are skipped.
 
 The colours are chosen to stay distinct with red-green colour blindness. They're in `COLOURS` at the top of `capbot.py` if you want to change them.
 
@@ -61,10 +63,10 @@ On the first run it records alerts that are already active without posting them 
 
 ### What pings
 
-Only alerts whose CAP `severity` is in `CAP_PING_SEVERITIES` ping, and only if `CAP_PING` is set. Cancellations never ping. Every source sets that severity itself:
+Nothing pings unless `CAP_PING` is set, and cancellations never ping. Civil Defence alerts in your area always ping. Everything else pings only if its CAP `severity` is in `CAP_PING_SEVERITIES`. Every source sets that severity itself:
 
 - **MetService:** watches are `Minor` and orange warnings are `Moderate`. So by default only red warnings ping.
-- **Civil Defence:** Emergency Mobile Alerts are meant for serious events, so they're normally `Severe` or `Extreme` and ping.
+- **Civil Defence:** alerts in your area ping whatever their severity. Alerts elsewhere in NZ are posted, but ping only if they're `Severe` or `Extreme`.
 - **GeoNet:** severity follows the strongest shaking (MMI) near the epicentre, not the magnitude. MMI 7 and above is `Severe` or `Extreme` and pings, so a quake that's strong near the epicentre pings even if you're far away. The quake still has to pass `CAP_MIN_QUAKE_MAG` or `CAP_NATIONWIDE_QUAKE_MAG` to be posted at all.
   GeoNet revises its estimates in the first few minutes. If a quake was posted without a ping and a revision later puts it at MMI 7+, it's posted once more marked `UPGRADED`, with the ping.
 
