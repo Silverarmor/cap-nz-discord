@@ -27,7 +27,7 @@ Each post's top line says what kind of alert it is in words, with an emoji, so y
 | 🚨 / 🌊 `EMERGENCY ALERT · …` | dark red |
 | `CANCELLED · …` | grey |
 
-"What to do" only appears when the advice is out of the ordinary. MetService's stock advice (every watch's "Monitor for updates", and the standard orange rain and wind advice) is left out. Those texts are in `ROUTINE_INSTRUCTIONS` in `capbot.py`. Quake posts end with a note that GeoNet may have revised the figures since posting.
+Watches leave out "What to do", because it's always "Monitor for updates". Warnings keep it, because their actions change with the event. To hide other stock text, add it to `ROUTINE_INSTRUCTIONS` in `capbot.py`. Quake posts end with GeoNet's quality value (e.g. preliminary) and a reminder that the figures may have been revised since.
 
 The colours are chosen to stay distinct with red-green colour blindness. They're in `COLOURS` at the top of `capbot.py` if you want to change them.
 

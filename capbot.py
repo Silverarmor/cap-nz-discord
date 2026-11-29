@@ -92,13 +92,11 @@ DOT = " \u00b7 "
 
 EMBED_MAX = 6000  # Discord rejects embeds whose text adds up to more than this
 
-# MetService's stock "Action:" text, which is the same on every alert of that kind.
-# It's left out of posts so "What to do" only appears when the advice is out of the
-# ordinary. Lowercase, without the "Action:" prefix or the final full stop.
+# Stock "Action:" text that says nothing useful, left out of posts so "What to do" only
+# appears when there's real advice. Warning actions vary with the event, so they're kept.
+# Lowercase, without the "Action:" prefix or the final full stop.
 ROUTINE_INSTRUCTIONS = {
-    "monitor for updates",  # every watch
-    "clear your drains and gutters to prepare for heavy rain. avoid low-lying areas and drive cautiously",
-    "prepare your property by securing items that can be picked up by strong winds. drive cautiously",
+    "monitor for updates",  # every MetService watch
 }
 
 # ------------------------------------------------------------------ http ---
@@ -320,12 +318,11 @@ def build_embed(a: Alert, dist: float) -> dict:
             fields.append({"name": "When", "value": discord_time(a.onset), "inline": False})
         # GeoNet's instruction is the same long drop-cover-hold text every time, so it's left out.
         # We post once per quake and never edit it, so say the figures may be out of date.
-        if p.get("Quality", "").lower() == "preliminary":
-            note = ("*Early automatic estimate. GeoNet usually revises the magnitude, depth and shaking "
-                    "in the first few minutes, so these may be out of date. Click the title for the latest.*")
+        quality = (p.get("Quality") or "unknown").lower()
+        if quality == "preliminary":
+            note = "*Quality: preliminary automatic estimate. May be revised; click title for latest.*"
         else:
-            note = ("*GeoNet's figures at the time of posting. They may since have been revised; "
-                    "click the title for the latest.*")
+            note = f"*Quality: {quality}. May have been revised since; click title for latest.*"
         near = "you're inside the felt area" if dist == 0 else f"{max(dist, 1):.0f} km from felt area"
         if p.get("_nationwide"):
             label += DOT + "NATIONWIDE"
