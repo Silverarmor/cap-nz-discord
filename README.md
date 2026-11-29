@@ -16,16 +16,18 @@ Each CAP alert carries polygons or circles. An alert is posted if any of your lo
 
 ## What the posts look like
 
-Each post's top line says what kind of alert it is in words, with an emoji, so you don't need the colour to tell them apart:
+Each post's top line says what kind of alert it is in words, so you don't need the colour or icon to tell them apart. Each post also has an icon in the top-right corner:
 
-| Top line | Stripe colour |
-|---|---|
-| 🌧️ / 💨 / ❄️ / ⛈️ `WEATHER WATCH` | light blue |
-| 🌧️ / 💨 / ❄️ / ⛈️ `WEATHER WARNING · ORANGE` | orange |
-| 🌧️ / 💨 / ❄️ / ⛈️ `WEATHER WARNING · RED` | dark red |
-| 🫨 `EARTHQUAKE · M4.8 · LIGHT SHAKING` | purple |
-| 🚨 / 🌊 `EMERGENCY ALERT · …` | dark red |
-| `CANCELLED · …` | grey |
+| Top line | Icon | Stripe colour |
+|---|---|---|
+| `WEATHER WATCH` | thunderstorm / snow / wind / rain / swell, or sun-and-rain by default | light blue |
+| `WEATHER WARNING · ORANGE` | same as above | orange |
+| `WEATHER WARNING · RED` | same as above | dark red |
+| `EARTHQUAKE · M4.8 · LIGHT SHAKING` | earthquake (cracked house over seismic waves) | purple |
+| `EMERGENCY ALERT · …` | tsunami, or a siren for anything else | dark red |
+| `CANCELLED · …` | same icon as the alert it cancels | grey |
+
+Icons are from [OpenMoji](https://openmoji.org/) (CC BY-SA 4.0), loaded from jsDelivr. The earthquake and tsunami icons are OpenMoji extras, not standard emoji.
 
 MetService posts only include "What to do" for red alerts (`ColourCode` Red: red warnings and severe thunderstorm warnings), whose advice is specific to the event. Yellow watches and orange warnings get stock text, so it's left out. Civil Defence alerts always include it. Quake posts end with GeoNet's quality value (`preliminary` or `best`) and a reminder that the figures may have been revised since.
 

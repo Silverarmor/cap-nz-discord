@@ -77,17 +77,20 @@ COLOURS = {
     "other": 0x9E9E9E,      # grey (advisories, cancellations, unknown)
 }
 
-WEATHER_EMOJI = [  # first keyword found in event/headline wins
-    ("thunder", "\u26c8\ufe0f"),    # thunder cloud and rain
-    ("snow", "\u2744\ufe0f"),       # snowflake
-    ("wind", "\U0001f4a8"),          # dash (wind)
-    ("rain", "\U0001f327\ufe0f"),   # cloud with rain
-    ("swell", "\U0001f30a"),         # wave
+# Embed thumbnails: OpenMoji icons (https://openmoji.org, CC BY-SA 4.0), by hexcode.
+# E09B and E09C are OpenMoji extras, not Unicode emoji. Pinned to a release tag.
+ICON_URL = "https://cdn.jsdelivr.net/gh/hfg-gmuend/openmoji@17.0.0/color/618x618/{}.png"
+WEATHER_ICONS = [  # first keyword found in event/headline wins
+    ("thunder", "26C8"),   # cloud with lightning and rain
+    ("snow", "2744"),      # snowflake
+    ("wind", "1F4A8"),     # dash (wind)
+    ("rain", "1F327"),     # cloud with rain
+    ("swell", "1F30A"),    # water wave
 ]
-WEATHER_DEFAULT_EMOJI = "\U0001f326\ufe0f"  # sun behind rain cloud
-QUAKE_EMOJI = "\U0001fae8"                  # shaking face
-TSUNAMI_EMOJI = "\U0001f30a"                # wave
-EMERGENCY_EMOJI = "\U0001f6a8"              # siren
+WEATHER_DEFAULT_ICON = "1F326"  # sun behind rain cloud
+QUAKE_ICON = "E09C"             # earthquake (cracked house over seismic waves)
+TSUNAMI_ICON = "E09B"           # tsunami (wave over house)
+EMERGENCY_ICON = "1F6A8"        # police car light (siren)
 DOT = " \u00b7 "
 
 EMBED_MAX = 6000  # Discord rejects embeds whose text adds up to more than this
@@ -267,34 +270,34 @@ def clip(s: str, n: int) -> str:
 
 
 def classify(a: Alert) -> tuple[str, str, str]:
-    """Return (colour key, emoji, label), e.g. ("warning", <rain emoji>, "WEATHER WARNING · ORANGE")."""
+    """Return (colour key, OpenMoji hexcode, label), e.g. ("warning", "1F327", "WEATHER WARNING · ORANGE")."""
     if a.source == "GeoNet":
         bits = ["EARTHQUAKE"]
         if mag := a.params.get("Magnitude"):
             bits.append(f"M{mag}")
         if inten := a.params.get("Intensity"):
             bits.append(f"{inten} shaking".upper())
-        return "quake", QUAKE_EMOJI, DOT.join(bits)
+        return "quake", QUAKE_ICON, DOT.join(bits)
 
     text = f"{a.event} {a.headline}".lower()
     if a.source == "Civil Defence":
-        emoji = TSUNAMI_EMOJI if "tsunami" in text else EMERGENCY_EMOJI
-        return "emergency", emoji, ("EMERGENCY ALERT" + DOT + (a.event or "Civil Defence")).upper()
+        icon = TSUNAMI_ICON if "tsunami" in text else EMERGENCY_ICON
+        return "emergency", icon, ("EMERGENCY ALERT" + DOT + (a.event or "Civil Defence")).upper()
 
     # MetService: ColourCode is Yellow (watch), Orange or Red (warnings)
-    emoji = next((e for k, e in WEATHER_EMOJI if k in text), WEATHER_DEFAULT_EMOJI)
+    icon = next((i for k, i in WEATHER_ICONS if k in text), WEATHER_DEFAULT_ICON)
     code = a.params.get("ColourCode", "").lower()
     if code == "red":
-        return "red", emoji, "WEATHER WARNING" + DOT + "RED"
+        return "red", icon, "WEATHER WARNING" + DOT + "RED"
     if code == "orange" or (not code and "warning" in text):
-        return "warning", emoji, "WEATHER WARNING" + DOT + "ORANGE"
+        return "warning", icon, "WEATHER WARNING" + DOT + "ORANGE"
     if code == "yellow" or (not code and "watch" in text):
-        return "watch", emoji, "WEATHER WATCH"
-    return "other", emoji, "WEATHER" + DOT + (a.event or "advisory").upper()
+        return "watch", icon, "WEATHER WATCH"
+    return "other", icon, "WEATHER" + DOT + (a.event or "advisory").upper()
 
 
 def build_embed(a: Alert, dist: float) -> dict:
-    kind, emoji, label = classify(a)
+    kind, icon, label = classify(a)
     prefix = {"Update": "UPDATED" + DOT, "Cancel": "CANCELLED" + DOT}.get(a.msg_type, "")
     if kind == "quake" and a.msg_type == "Update":
         prefix = ""  # GeoNet sends nearly every quake as an Update; we only post one per quake
@@ -347,7 +350,8 @@ def build_embed(a: Alert, dist: float) -> dict:
         near = "inside alert area" if dist == 0 else f"{max(dist, 1):.0f} km from alert area"
 
     embed = {
-        "author": {"name": clip(f"{emoji}  {prefix}{label}", 256)},
+        "author": {"name": clip(prefix + label, 256)},
+        "thumbnail": {"url": ICON_URL.format(icon)},
         "title": clip(a.headline or a.event or "Alert", 256),
         "color": COLOURS["other"] if a.msg_type == "Cancel" else COLOURS[kind],
         "fields": fields,
