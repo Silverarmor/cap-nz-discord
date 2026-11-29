@@ -92,12 +92,6 @@ DOT = " \u00b7 "
 
 EMBED_MAX = 6000  # Discord rejects embeds whose text adds up to more than this
 
-# Stock "Action:" text that says nothing useful, left out of posts so "What to do" only
-# appears when there's real advice. Warning actions vary with the event, so they're kept.
-# Lowercase, without the "Action:" prefix or the final full stop.
-ROUTINE_INSTRUCTIONS = {
-    "monitor for updates",  # every MetService watch
-}
 
 # ------------------------------------------------------------------ http ---
 
@@ -320,9 +314,9 @@ def build_embed(a: Alert, dist: float) -> dict:
         # We post once per quake and never edit it, so say the figures may be out of date.
         quality = (p.get("Quality") or "unknown").lower()
         if quality == "preliminary":
-            note = "*Quality: preliminary automatic estimate. May be revised; click title for latest.*"
+            note = "*Quality: `preliminary` automatic estimate. May be revised; click title for latest.*"
         else:
-            note = f"*Quality: {quality}. May have been revised since; click title for latest.*"
+            note = f"*Quality: `{quality}`. May have been revised since; click title for latest.*"
         near = "you're inside the felt area" if dist == 0 else f"{max(dist, 1):.0f} km from felt area"
         if p.get("_nationwide"):
             label += DOT + "NATIONWIDE"
@@ -342,7 +336,10 @@ def build_embed(a: Alert, dist: float) -> dict:
             fields.append({"name": "Until", "value": discord_time(a.expires), "inline": True})
         if a.area_desc:
             fields.append({"name": "Area", "value": clip("; ".join(a.area_desc), 1024), "inline": False})
-        if a.instruction and not is_routine_instruction(a.instruction):
+        # MetService's advice is stock text for each kind of watch/warning; only
+        # thunderstorm warnings carry advice specific to the event.
+        stock = a.source == "MetService" and "thunder" not in f"{a.event} {a.headline}".lower()
+        if a.instruction and not stock:
             fields.append({"name": "What to do", "value": clip(a.instruction, 1024), "inline": False})
         near = "inside alert area" if dist == 0 else f"{max(dist, 1):.0f} km from alert area"
 
@@ -369,11 +366,6 @@ def build_embed(a: Alert, dist: float) -> dict:
         embed["description"] = desc
     return embed
 
-
-def is_routine_instruction(text: str) -> bool:
-    """True for MetService's stock advice that's identical on every alert of a kind."""
-    norm = " ".join(text.lower().removeprefix("action:").split()).rstrip(".")
-    return norm in ROUTINE_INSTRUCTIONS
 
 
 def discord_time(iso: str) -> str:
