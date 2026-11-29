@@ -12,7 +12,8 @@ module.exports = {
       DISCORD_WEBHOOK_URL: "https://discord.com/api/webhooks/REPLACE_ME",
       // CAP_LOCATIONS: "-36.88,174.75", // your house; default covers Auckland broadly
       // CAP_BUFFER_KM: "10",
-      // CAP_MIN_QUAKE_MAG: "3.5",
+      // CAP_MIN_QUAKE_MAG: "3.5",         // quakes near your locations
+      // CAP_NATIONWIDE_QUAKE_MAG: "6.5",  // quakes anywhere in NZ; "0" = off
       // CAP_PING: "here",               // or a role ID; pings on Severe/Extreme only
     },
   }],

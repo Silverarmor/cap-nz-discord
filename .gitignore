@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# capbot: local config (holds your webhook URL) and runtime state
+ecosystem.config.js
+state.json
+state.tmp
+state.corrupt

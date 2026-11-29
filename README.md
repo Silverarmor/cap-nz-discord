@@ -14,6 +14,21 @@ It's one Python file with no dependencies (Python 3.9+).
 
 Each CAP alert carries polygons or circles. An alert is posted if any of your locations is inside an alert area or within `CAP_BUFFER_KM` of one. If an alert has no geometry, it is posted when its area text mentions "Auckland".
 
+## What the posts look like
+
+Each post's top line says what kind of alert it is in words, with an emoji, so you don't need the colour to tell them apart:
+
+| Top line | Stripe colour |
+|---|---|
+| 🌧️ / 💨 / ❄️ / ⛈️ `WEATHER WATCH` | light blue |
+| 🌧️ / 💨 / ❄️ / ⛈️ `WEATHER WARNING · ORANGE` | orange |
+| 🌧️ / 💨 / ❄️ / ⛈️ `WEATHER WARNING · RED` | dark red |
+| 🫨 `EARTHQUAKE · M4.8 · LIGHT SHAKING` | purple |
+| 🚨 / 🌊 `EMERGENCY ALERT · …` | dark red |
+| `CANCELLED · …` | grey |
+
+The colours are chosen to stay distinct with red-green colour blindness. They're in `COLOURS` at the top of `capbot.py` if you want to change them.
+
 ## Setup
 
 1. In Discord, go to Channel → Edit Channel → Integrations → Webhooks → New Webhook and copy the URL.
@@ -34,10 +49,20 @@ On the first run it records alerts that are already active without posting them 
 | `DISCORD_WEBHOOK_URL` | required | Webhook URL |
 | `CAP_LOCATIONS` | 4 points across Auckland | `lat,lon;lat,lon;...` e.g. your house: `-36.88,174.75` |
 | `CAP_BUFFER_KM` | `10` | How close an alert area must be |
-| `CAP_MIN_QUAKE_MAG` | `3.5` | Ignore smaller quakes |
+| `CAP_MIN_QUAKE_MAG` | `3.5` | Ignore smaller quakes near your locations |
+| `CAP_NATIONWIDE_QUAKE_MAG` | `6.5` | Post quakes this big from anywhere in NZ, even if they're nowhere near you. `0` turns it off |
 | `CAP_PING` | off | `here`, `everyone`, or a role ID. Pings on serious alerts |
-| `CAP_PING_SEVERITIES` | `Severe,Extreme` | Which severities trigger the ping |
+| `CAP_PING_SEVERITIES` | `Severe,Extreme` | Which CAP severities trigger the ping (see below) |
 | `CAP_STATE` | `state.json` | Where seen alert IDs are stored |
+
+### What pings
+
+Only alerts whose CAP `severity` is in `CAP_PING_SEVERITIES` ping, and only if `CAP_PING` is set. Cancellations never ping. Every source sets that severity itself:
+
+- **MetService:** watches are `Minor` and orange warnings are `Moderate`. So by default only red warnings ping.
+- **Civil Defence:** Emergency Mobile Alerts are meant for serious events, so they're normally `Severe` or `Extreme` and ping.
+- **GeoNet:** severity follows the strongest shaking (MMI) near the epicentre, not the magnitude. MMI 7 and above is `Severe` or `Extreme` and pings, so a quake that's strong near the epicentre pings even if you're far away. The quake still has to pass `CAP_MIN_QUAKE_MAG` or `CAP_NATIONWIDE_QUAKE_MAG` to be posted at all.
+  GeoNet revises its estimates in the first few minutes. If a quake was posted without a ping and a revision later puts it at MMI 7+, it's posted once more marked `UPGRADED`, with the ping.
 
 ## Running it
 
@@ -55,6 +80,16 @@ pm2 save
 pm2 startup   # run the command it prints, so it starts on boot
 pm2 logs capbot
 ```
+
+After changing settings in `ecosystem.config.js`, restart with `--update-env`. Without it, pm2 keeps running with the old environment variables:
+
+```bash
+pm2 restart ecosystem.config.js --update-env
+pm2 save                 # so the new settings survive a reboot
+pm2 env 0                # optional: check what the app sees (0 = its id in `pm2 ls`)
+```
+
+After updating `capbot.py` itself (e.g. `git pull`), a plain `pm2 restart capbot` is enough.
 
 **Always-on box (Pi, VPS, NAS): systemd**
 

@@ -23,6 +23,7 @@ import math
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -51,6 +52,10 @@ BUFFER_KM = float(os.environ.get("CAP_BUFFER_KM", "10"))
 # GeoNet emits CAP for lots of small quakes. Ignore below this magnitude.
 MIN_QUAKE_MAG = float(os.environ.get("CAP_MIN_QUAKE_MAG", "3.5"))
 
+# Quakes at or above this magnitude are posted wherever they are in NZ,
+# even if the felt area doesn't reach your locations. Set to 0 to turn off.
+NATIONWIDE_QUAKE_MAG = float(os.environ.get("CAP_NATIONWIDE_QUAKE_MAG", "6.5"))
+
 # Optional ping for serious alerts (embeds alone never notify anyone).
 # CAP_PING = a role ID (e.g. 123456789012345678), or "here" / "everyone".
 CAP_PING = os.environ.get("CAP_PING", "").strip()
@@ -60,13 +65,32 @@ USER_AGENT = "nz-cap-discord/1.0"
 NS_CAP = "{urn:oasis:names:tc:emergency:cap:1.2}"
 NS_ATOM = "{http://www.w3.org/2005/Atom}"
 
-SEVERITY_COLOURS = {
-    "Extreme": 0x8B0000,
-    "Severe": 0xE53935,
-    "Moderate": 0xFB8C00,
-    "Minor": 0xFDD835,
-    "Unknown": 0x9E9E9E,
+# Embed stripe colours, picked to stay distinct with red-green colour blindness:
+# they differ in lightness and on the blue-yellow axis, not just red vs green.
+# Colour is only a hint. Every embed also names the alert type and level in words.
+COLOURS = {
+    "watch": 0x56B4E9,      # light sky blue (yellow watch)
+    "warning": 0xE69F00,    # orange (orange warning)
+    "red": 0xB2182B,        # dark red (red warning)
+    "quake": 0x5E3C99,      # deep purple (any earthquake)
+    "emergency": 0xB2182B,  # dark red (Civil Defence)
+    "other": 0x9E9E9E,      # grey (advisories, cancellations, unknown)
 }
+
+WEATHER_EMOJI = [  # first keyword found in event/headline wins
+    ("thunder", "\u26c8\ufe0f"),    # thunder cloud and rain
+    ("snow", "\u2744\ufe0f"),       # snowflake
+    ("wind", "\U0001f4a8"),          # dash (wind)
+    ("rain", "\U0001f327\ufe0f"),   # cloud with rain
+    ("swell", "\U0001f30a"),         # wave
+]
+WEATHER_DEFAULT_EMOJI = "\U0001f326\ufe0f"  # sun behind rain cloud
+QUAKE_EMOJI = "\U0001fae8"                  # shaking face
+TSUNAMI_EMOJI = "\U0001f30a"                # wave
+EMERGENCY_EMOJI = "\U0001f6a8"              # siren
+DOT = " \u00b7 "
+
+EMBED_MAX = 6000  # Discord rejects embeds whose text adds up to more than this
 
 # ------------------------------------------------------------------ http ---
 
@@ -90,12 +114,23 @@ def discord_post(webhook: str, payload: dict) -> None:
             urllib.request.urlopen(req, timeout=20).read()
             return
         except urllib.error.HTTPError as e:
+            body = e.read()
             if e.code == 429:  # rate limited
-                retry = float(json.loads(e.read() or b"{}").get("retry_after", 2))
+                try:
+                    retry = float(json.loads(body or b"{}").get("retry_after", 2))
+                except ValueError:
+                    retry = 2.0
                 time.sleep(retry + 0.5)
                 continue
-            raise
-    raise RuntimeError("Discord rate limit retries exhausted")
+            if e.code >= 500:
+                time.sleep(2 ** attempt)
+                continue
+            raise RuntimeError(f"Discord HTTP {e.code}: {body[:300]!r}") from e
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == 4:
+                raise
+            time.sleep(2 ** attempt)
+    raise RuntimeError("Discord retries exhausted")
 
 
 # ------------------------------------------------------------- geometry ---
@@ -191,12 +226,18 @@ def parse_cap(xml: bytes, source: str) -> Alert:
         if d := _t(area, "areaDesc"):
             a.area_desc.append(d)
         for poly in area.findall(NS_CAP + "polygon"):
-            pts = [tuple(map(float, c.split(","))) for c in (poly.text or "").split()]
+            try:
+                pts = [tuple(map(float, c.split(","))) for c in (poly.text or "").split()]
+            except ValueError:
+                continue
             if len(pts) >= 3:
                 a.polygons.append(pts)
         for circ in area.findall(NS_CAP + "circle"):
-            centre, radius = (circ.text or "").split()
-            a.circles.append((tuple(map(float, centre.split(","))), float(radius)))
+            try:
+                centre, radius = (circ.text or "").split()
+                a.circles.append((tuple(map(float, centre.split(","))), float(radius)))
+            except ValueError:
+                pass
     return a
 
 
@@ -224,43 +265,98 @@ def clip(s: str, n: int) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
+def classify(a: Alert) -> tuple[str, str, str]:
+    """Return (colour key, emoji, label), e.g. ("warning", <rain emoji>, "WEATHER WARNING · ORANGE")."""
+    if a.source == "GeoNet":
+        bits = ["EARTHQUAKE"]
+        if mag := a.params.get("Magnitude"):
+            bits.append(f"M{mag}")
+        if inten := a.params.get("Intensity"):
+            bits.append(f"{inten} shaking".upper())
+        return "quake", QUAKE_EMOJI, DOT.join(bits)
+
+    text = f"{a.event} {a.headline}".lower()
+    if a.source == "Civil Defence":
+        emoji = TSUNAMI_EMOJI if "tsunami" in text else EMERGENCY_EMOJI
+        return "emergency", emoji, ("EMERGENCY ALERT" + DOT + (a.event or "Civil Defence")).upper()
+
+    # MetService: ColourCode is Yellow (watch), Orange or Red (warnings)
+    emoji = next((e for k, e in WEATHER_EMOJI if k in text), WEATHER_DEFAULT_EMOJI)
+    code = a.params.get("ColourCode", "").lower()
+    if code == "red":
+        return "red", emoji, "WEATHER WARNING" + DOT + "RED"
+    if code == "orange" or (not code and "warning" in text):
+        return "warning", emoji, "WEATHER WARNING" + DOT + "ORANGE"
+    if code == "yellow" or (not code and "watch" in text):
+        return "watch", emoji, "WEATHER WATCH"
+    return "other", emoji, "WEATHER" + DOT + (a.event or "advisory").upper()
+
+
 def build_embed(a: Alert, dist: float) -> dict:
-    colour = SEVERITY_COLOURS.get(a.severity, 0x9E9E9E)
-    if hexc := a.params.get("ColourCodeHex"):
-        try:
-            colour = int(hexc.lstrip("#"), 16)
-        except ValueError:
-            pass
-    prefix = {"Update": "[UPDATE] ", "Cancel": "[CANCELLED] "}.get(a.msg_type, "")
-    fields = [
-        {"name": "Severity", "value": a.severity or "-", "inline": True},
-        {"name": "Urgency", "value": a.urgency or "-", "inline": True},
-        {"name": "Certainty", "value": a.certainty or "-", "inline": True},
-    ]
-    if a.onset:
-        fields.append({"name": "From", "value": discord_time(a.onset), "inline": True})
-    if a.expires:
-        fields.append({"name": "Until", "value": discord_time(a.expires), "inline": True})
-    if a.area_desc:
-        fields.append({"name": "Area", "value": clip("; ".join(a.area_desc), 1024), "inline": False})
-    if a.instruction:
-        fields.append({"name": "What to do", "value": clip(a.instruction, 1024), "inline": False})
-    near = "inside alert area" if dist == 0 else f"{max(dist, 1):.0f} km from alert area"
-    return {
-        "title": clip(prefix + (a.headline or a.event or "Alert"), 256),
-        "description": clip(a.description, 4000),
-        "url": a.web or None,
-        "color": colour,
+    kind, emoji, label = classify(a)
+    prefix = {"Update": "UPDATED" + DOT, "Cancel": "CANCELLED" + DOT}.get(a.msg_type, "")
+    if kind == "quake" and a.msg_type == "Update":
+        prefix = ""  # GeoNet sends nearly every quake as an Update; we only post one per quake
+    if a.params.get("_upgraded"):
+        prefix = "UPGRADED" + DOT  # re-post: a revision raised the shaking to a ping severity
+    p = a.params
+
+    if kind == "quake":
+        fields = [
+            {"name": "Magnitude", "value": p.get("Magnitude") or "-", "inline": True},
+            {"name": "Depth", "value": f"{p['Depth']} km" if p.get("Depth") else "-", "inline": True},
+            {"name": "Shaking", "value": (p.get("Intensity") or "-").capitalize(), "inline": True},
+        ]
+        if a.onset:
+            fields.append({"name": "When", "value": discord_time(a.onset), "inline": False})
+        # GeoNet's instruction is the same long drop-cover-hold text every time, so it's left out
+        near = "you're inside the felt area" if dist == 0 else f"{max(dist, 1):.0f} km from felt area"
+        if p.get("_nationwide"):
+            label += DOT + "NATIONWIDE"
+            if a.circles:  # GeoNet's circle is centred on the epicentre
+                epi = min(km_between(pt, a.circles[0][0]) for pt in load_locations())
+                near = f"large quake elsewhere in NZ · epicentre {epi:.0f} km from you"
+    else:
+        fields = [
+            {"name": "Severity", "value": a.severity or "-", "inline": True},
+            {"name": "Urgency", "value": a.urgency or "-", "inline": True},
+            {"name": "Certainty", "value": a.certainty or "-", "inline": True},
+        ]
+        if a.onset:
+            fields.append({"name": "From", "value": discord_time(a.onset), "inline": True})
+        if a.expires:
+            fields.append({"name": "Until", "value": discord_time(a.expires), "inline": True})
+        if a.area_desc:
+            fields.append({"name": "Area", "value": clip("; ".join(a.area_desc), 1024), "inline": False})
+        if a.instruction:
+            fields.append({"name": "What to do", "value": clip(a.instruction, 1024), "inline": False})
+        near = "inside alert area" if dist == 0 else f"{max(dist, 1):.0f} km from alert area"
+
+    embed = {
+        "author": {"name": clip(f"{emoji}  {prefix}{label}", 256)},
+        "title": clip(a.headline or a.event or "Alert", 256),
+        "color": COLOURS["other"] if a.msg_type == "Cancel" else COLOURS[kind],
         "fields": fields,
-        "footer": {"text": f"{a.source} · {near}"},
-        "timestamp": a.sent or None,
+        "footer": {"text": a.source + DOT + near},
     }
+    if a.web:
+        embed["url"] = a.web
+    if a.sent:
+        embed["timestamp"] = a.sent
+
+    # Fit the description into what's left of Discord's 6000-char embed limit
+    used = len(embed["author"]["name"]) + len(embed["title"]) + len(embed["footer"]["text"])
+    used += sum(len(f["name"]) + len(f["value"]) for f in fields)
+    room = min(4000, EMBED_MAX - used - 20)
+    if a.description and room > 1:
+        embed["description"] = clip(a.description, room)
+    return embed
 
 
 def discord_time(iso: str) -> str:
     from datetime import datetime
     try:
-        ts = int(datetime.fromisoformat(iso).timestamp())
+        ts = int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp())
         return f"<t:{ts}:f> (<t:{ts}:R>)"
     except ValueError:
         return iso
@@ -276,12 +372,56 @@ def load_locations() -> list[tuple[float, float]]:
     return [tuple(map(float, p.split(","))) for p in env.split(";") if p.strip()]
 
 
+def load_state(state_path: Path) -> dict[str, float] | None:
+    """Seen-alert map, or None if there's no state yet (first run)."""
+    if not state_path.exists():
+        return None
+    try:
+        return json.loads(state_path.read_text())
+    except (ValueError, OSError) as e:
+        # A corrupt file (e.g. SD card trouble on a Pi) shouldn't stop the bot forever.
+        # Treat it as a first run so active alerts are re-seeded, not re-posted.
+        print(f"state file unreadable ({e}); re-seeding", file=sys.stderr)
+        state_path.replace(state_path.with_suffix(".corrupt"))
+        return None
+
+
+def save_state(state_path: Path, seen: dict[str, float], now: float) -> dict[str, float]:
+    seen = {k: v for k, v in seen.items() if now - v < 14 * 86400}  # forget after 14 days
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = state_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(seen))
+    tmp.replace(state_path)
+    return seen
+
+
+def is_expired(a: Alert, now: float) -> bool:
+    from datetime import datetime
+    if not a.expires:
+        return False
+    try:
+        return datetime.fromisoformat(a.expires.replace("Z", "+00:00")).timestamp() < now
+    except ValueError:
+        return False
+
+
 def run_once(state_path: Path, webhook: str | None, dry_run: bool, post_existing: bool) -> None:
-    first_run = not state_path.exists()
-    seen: dict[str, float] = json.loads(state_path.read_text()) if not first_run else {}
+    loaded = load_state(state_path)
+    first_run = loaded is None
+    seen: dict[str, float] = loaded or {}
     locations = load_locations()
     now = time.time()
+    try:
+        poll_feeds(seen, locations, now, webhook, dry_run, first_run and not post_existing)
+    finally:
+        # Always save, so alerts already posted this pass aren't posted again next pass
+        seen = save_state(state_path, seen, now)
+    if first_run and not post_existing:
+        print(f"First run: recorded {len(seen)} existing alerts; new ones will be posted from now on.")
 
+
+def poll_feeds(seen, locations, now, webhook, dry_run, seed_only) -> None:
+    discord_down = False  # after one failed post, don't block on the rest this pass
     for source, url in FEEDS.items():
         try:
             entries = feed_entries(http_get(url))
@@ -300,56 +440,80 @@ def run_once(state_path: Path, webhook: str | None, dry_run: bool, post_existing
                 continue  # retry next poll
 
             seen[key] = now
-            if first_run and not post_existing:
-                continue  # seed state without spamming the channel
-            if alert.status != "Actual":
-                continue
+            qkey = skey = None
             if source == "GeoNet":
-                # GeoNet re-issues CAP as a quake's solution is revised; post once per quake
-                qkey = f"GeoNet-quake|{alert.params.get('PublicID', guid)}"
+                qid = alert.params.get("PublicID", guid)
+                qkey = f"GeoNet-quake|{qid}"            # quake has been posted
+                skey = f"GeoNet-quake-serious|{qid}"    # quake has been posted at a ping severity
+            serious = alert.severity in PING_SEVERITIES
+            if seed_only:
+                if qkey:
+                    seen[qkey] = seen[skey] = now  # so later revisions of an old quake aren't posted
+                continue  # seed state without spamming the channel
+            if alert.status != "Actual" or is_expired(alert, now):
+                continue
+            nationwide = False
+            if qkey:
+                # GeoNet re-issues CAP as a quake's solution is revised. Post once per quake,
+                # plus once more if a revision first reaches a ping severity (GeoNet: MMI 7+),
+                # so an early "moderate" estimate can't swallow the ping.
                 if qkey in seen:
-                    continue
-                try:
-                    if float(alert.params.get("Magnitude", "0")) < MIN_QUAKE_MAG:
+                    if not serious or skey in seen:
                         continue
+                    alert.params["_upgraded"] = "1"
+                try:
+                    mag = float(alert.params.get("Magnitude", "0"))
                 except ValueError:
-                    pass
-                seen[qkey] = now
+                    mag = 0.0
+                nationwide = NATIONWIDE_QUAKE_MAG > 0 and mag >= NATIONWIDE_QUAKE_MAG
+                if mag < MIN_QUAKE_MAG and not nationwide:
+                    continue
 
             dists = [d for pt in locations if (d := alert.distance_km(pt)) is not None]
             if not dists:
                 # No geometry: fall back to matching area text
-                if not any("auckland" in d.lower() for d in alert.area_desc):
+                if not nationwide and not any("auckland" in d.lower() for d in alert.area_desc):
                     continue
                 dist = 0.0
             else:
                 dist = min(dists)
-                if dist > BUFFER_KM:
+                if dist > BUFFER_KM and not nationwide:
                     continue
+            if nationwide and dist > BUFFER_KM:
+                alert.params["_nationwide"] = "1"  # big quake outside your area: label it as such
 
             embed = build_embed(alert, dist)
-            print(f"[{source}] MATCH: {embed['title']} ({embed['footer']['text']})")
-            if not dry_run and webhook:
-                payload = {"username": "NZ Alerts", "embeds": [embed],
-                           "allowed_mentions": {"parse": []}}
-                if CAP_PING and alert.severity in PING_SEVERITIES and alert.msg_type != "Cancel":
-                    if CAP_PING in ("here", "everyone"):
-                        payload["content"] = f"@{CAP_PING}"
-                        payload["allowed_mentions"] = {"parse": ["everyone"]}
-                    else:
-                        payload["content"] = f"<@&{CAP_PING}>"
-                        payload["allowed_mentions"] = {"roles": [CAP_PING]}
+            print(f"[{source}] MATCH: {embed['author']['name']} | {embed['title']} ({embed['footer']['text']})")
+            if dry_run or not webhook:
+                if qkey:
+                    seen[qkey] = now
+                    if serious:
+                        seen[skey] = now
+                continue
+            payload = {"username": "NZ Alerts", "embeds": [embed],
+                       "allowed_mentions": {"parse": []}}
+            if CAP_PING and serious and alert.msg_type != "Cancel":
+                if CAP_PING in ("here", "everyone"):
+                    payload["content"] = f"@{CAP_PING}"
+                    payload["allowed_mentions"] = {"parse": ["everyone"]}
+                else:
+                    payload["content"] = f"<@&{CAP_PING}>"
+                    payload["allowed_mentions"] = {"roles": [CAP_PING]}
+            if discord_down:
+                del seen[key]  # retry next poll
+                continue
+            try:
                 discord_post(webhook, payload)
-                time.sleep(1)
-
-    # forget entries older than 14 days
-    seen = {k: v for k, v in seen.items() if now - v < 14 * 86400}
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = state_path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(seen))
-    tmp.replace(state_path)
-    if first_run and not post_existing:
-        print(f"First run: recorded {len(seen)} existing alerts; new ones will be posted from now on.")
+            except Exception as e:
+                print(f"[{source}] Discord post failed, will retry next poll: {e}", file=sys.stderr)
+                del seen[key]
+                discord_down = True
+                continue
+            if qkey:
+                seen[qkey] = now
+                if serious:
+                    seen[skey] = now
+            time.sleep(1)
 
 
 def main() -> None:
